@@ -282,6 +282,9 @@ class FarSceneryExportGLB(ArcExport):
 
 
 class FarSceneryExportRingGLB(ArcExport):
+    RETURN_TYPES = ArcExport.RETURN_TYPES + ("IMAGE",)
+    RETURN_NAMES = ArcExport.RETURN_NAMES + ("png_image",)
+
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
@@ -299,16 +302,21 @@ class FarSceneryExportRingGLB(ArcExport):
     DESCRIPTION = "以 500 m 半径和 80° 弧段导出，并将绕原点 Y 轴的方位角写入网格。"
 
     def export(self, image, mask, asset_id, workbench_url="", yaw_degrees=0.0):
+        import torch
+
         rgba = read_rgba(image, mask, COMFY_MASK)
         width, height = RING_TEXTURE_SIZE
         if rgba.shape[:2] != (height, width):
             raise ValueError(f"固定模板需要 {width} × {height} 贴图，请先接入「远景贴图适配」。")
         left, top, right, bottom = visible_bounds(rgba[..., 3])
         touches_edge = left == 0 or top == 0 or right == width or bottom == height
-        return self.write_export(
+        result = self.write_export(
             encode_png(rgba), asset_id, RING_RADIUS, RING_ARC_DEGREES, RING_SEGMENTS, RING_BASE_Y, None,
             touches_edge, workbench_url, yaw_degrees=yaw_degrees
         )
+        png_image = torch.from_numpy(rgba).unsqueeze(0).float().div_(255.0)
+        result["result"] += (png_image,)
+        return result
 
 
 class FarSceneryMergeRingGLB(ArcExport):
