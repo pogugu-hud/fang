@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 
 plugin_dir = Path(__file__).resolve().parents[1]
@@ -25,6 +26,7 @@ class TestRingYaw(unittest.TestCase):
     def test_five_exports_share_origin_and_overlap_by_eight_degrees(self):
         image = np.zeros((512, 2048, 4), dtype=np.uint8)
         image[300:488, 51:1997] = (158, 108, 80, 255)
+        image[487, 51:1997, 3] = 127
         exporter = plugin.FarSceneryExportRingGLB()
         angles = (0, 72, 144, 216, 288)
         sector_positions = []
@@ -35,7 +37,12 @@ class TestRingYaw(unittest.TestCase):
                 with self.subTest(yaw=yaw):
                     args = {} if yaw == 0 else {"yaw_degrees": yaw}
                     result = exporter.export(None, None, "far-ring-01", **args)
-                    filename, _, report = result["result"]
+                    filename, _, report, png_image = result["result"]
+                    self.assertEqual(exporter.RETURN_NAMES[-1], "png_image")
+                    self.assertEqual(exporter.RETURN_TYPES[-1], "IMAGE")
+                    self.assertEqual(tuple(png_image.shape), (1, 512, 2048, 4))
+                    with Image.open(Path(filename).with_suffix(".png")) as png:
+                        np.testing.assert_array_equal((png_image[0].numpy() * 255).astype(np.uint8), np.asarray(png))
                     geometry = json.loads(report)["geometry"]
                     self.assertEqual(geometry["originMeters"], [0, 0, 0])
                     self.assertEqual(geometry["radiusMeters"], 500)
