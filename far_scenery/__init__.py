@@ -140,6 +140,11 @@ def fade_foot(alpha, pixels):
     np.multiply(alpha, ramp * ramp * (3.0 - 2.0 * ramp), out=alpha, where=active)
 
 
+def scaled_foot_line(value, height):
+    # Existing workflows specify the foot line in a 512-pixel reference canvas.
+    return max(1, round(value * height / RING_TEXTURE_SIZE[1]))
+
+
 class FarSceneryFitTexture:
     @classmethod
     def INPUT_TYPES(cls):
@@ -148,40 +153,42 @@ class FarSceneryFitTexture:
             "mask": ("MASK",),
             "width_percent": ("FLOAT", {"default": RING_WIDTH_PERCENT, "min": 1.0, "max": 100.0, "step": 0.5}),
             "center_percent": ("FLOAT", {"default": 50.0, "min": 0.0, "max": 100.0, "step": 0.5}),
-            "foot_line_px": ("INT", {"default": RING_FOOT_LINE, "min": 2, "max": RING_TEXTURE_SIZE[1]}),
+            "foot_line_px": ("INT", {"default": RING_FOOT_LINE, "min": 2, "max": RING_TEXTURE_SIZE[1],
+                                     "tooltip": "以 512 像素高为基准，按输入高度同比例定位山脚。"}),
             "mask_mode": ([COMFY_MASK, FOREGROUND_MASK],),
         }, "optional": {
             "foot_fade_px": ("INT", {"default": 0, "min": 0, "max": 80, "step": 1,
-                                    "tooltip": "沿连续平滑的山脚曲线向上渐隐（2048 × 512 贴图像素）。先试 24 px，0 保留原始遮罩。"}),
+                                    "tooltip": "沿连续平滑的山脚曲线向上渐隐（输出贴图像素）。先试 24 px，0 保留原始遮罩。"}),
         }}
 
     RETURN_TYPES = ("IMAGE", "MASK")
     RETURN_NAMES = ("image", "mask")
     FUNCTION = "fit"
     CATEGORY = "Far Scenery"
-    DESCRIPTION = "等比缩放透明山体，对齐山脚并输出 2048 × 512 的 4:1 画布。"
+    DESCRIPTION = "等比缩放透明山体，对齐山脚并输出与输入图像同宽同高的透明画布。"
 
     def fit(self, image, mask, width_percent, center_percent, foot_line_px, mask_mode, foot_fade_px=0):
         import torch
 
-        width, height = RING_TEXTURE_SIZE
-        if not (1 <= width_percent <= 100 and 0 <= center_percent <= 100 and 2 <= foot_line_px <= height):
+        if not (1 <= width_percent <= 100 and 0 <= center_percent <= 100 and 2 <= foot_line_px <= RING_TEXTURE_SIZE[1]):
             raise ValueError("请检查山体占宽、横向中心和山脚线的范围。")
         if not 0 <= foot_fade_px <= 80:
             raise ValueError("山脚渐隐 foot_fade_px 的范围为 0–80 px。")
         rgba = read_rgba(image, mask, mask_mode)
         bounds = visible_bounds(rgba[..., 3])
+        height, width = rgba.shape[:2]
+        foot_y = scaled_foot_line(foot_line_px, height)
         mountain = Image.fromarray(rgba).crop(bounds)
-        target_width = min(round(width * width_percent / 100), foot_line_px * mountain.width // mountain.height)
+        target_width = min(round(width * width_percent / 100), foot_y * mountain.width // mountain.height)
         target_height = round(mountain.height * target_width / mountain.width)
         if min(target_width, target_height) < 2:
             raise ValueError("缩放后山体过薄，请检查山体宽高比、width_percent 和 foot_line_px。")
         left = round(width * center_percent / 100 - target_width / 2)
-        top = foot_line_px - target_height
+        top = foot_y - target_height
         if left < 0 or left + target_width > width:
             raise ValueError("山体超出画布左右边界，请减小 width_percent 或调整 center_percent。")
 
-        canvas = Image.new("RGBA", RING_TEXTURE_SIZE)
+        canvas = Image.new("RGBA", (width, height))
         canvas.paste(mountain.resize((target_width, target_height), Image.Resampling.LANCZOS), (left, top))
         fitted = np.asarray(canvas, dtype=np.float32) / 255.0
         if foot_fade_px:
@@ -305,13 +312,13 @@ class FarSceneryExportRingGLB(ArcExport):
         import torch
 
         rgba = read_rgba(image, mask, COMFY_MASK)
-        width, height = RING_TEXTURE_SIZE
-        if rgba.shape[:2] != (height, width):
-            raise ValueError(f"固定模板需要 {width} × {height} 贴图，请先接入「远景贴图适配」。")
+        height, width = rgba.shape[:2]
+        meters_per_pixel = RING_RADIUS * math.radians(RING_ARC_DEGREES) / width
+        base_y = (scaled_foot_line(RING_FOOT_LINE, height) - height) * meters_per_pixel
         left, top, right, bottom = visible_bounds(rgba[..., 3])
         touches_edge = left == 0 or top == 0 or right == width or bottom == height
         result = self.write_export(
-            encode_png(rgba), asset_id, RING_RADIUS, RING_ARC_DEGREES, RING_SEGMENTS, RING_BASE_Y, None,
+            encode_png(rgba), asset_id, RING_RADIUS, RING_ARC_DEGREES, RING_SEGMENTS, base_y, None,
             touches_edge, workbench_url, yaw_degrees=yaw_degrees
         )
         png_image = torch.from_numpy(rgba).unsqueeze(0).float().div_(255.0)
