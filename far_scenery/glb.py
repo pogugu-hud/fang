@@ -162,15 +162,15 @@ def merge_ring_glbs(glbs, name):
     merged = {key: [] for key in ("bufferViews", "accessors", "materials", "textures", "images", "samplers")}
     data = bytearray()
     angles = []
-    template = None
+    panels = []
 
     for index, glb in enumerate(glbs, 1):
         try:
             source, binary, geometry = read_ring_glb(glb)
             settings = {key: geometry[key] for key in keys}
-            if template is not None and settings != template:
+            if panels and any(settings[k] != panels[0][k] for k in ("radiusMeters", "spanDegrees", "segments")):
                 raise ValueError("五片须使用同一版固定模板。")
-            template = settings
+            panels.append(settings)
             yaw = geometry["yawDegrees"]
             if not math.isfinite(yaw):
                 raise ValueError("方位角须为有限数值。")
@@ -205,7 +205,10 @@ def merge_ring_glbs(glbs, name):
             detail = error if type(error) is ValueError else "GLB 内容无效，请重新导出。"
             raise ValueError(f"第 {index} 路 GLB：{detail}") from error
 
-    geometry = {**template, "originMeters": [0, 0, 0], "pieceCount": len(angles), "yawAnglesDegrees": angles}
+    shared = {k: v for k, v in panels[0].items() if all(panel[k] == v for panel in panels)}
+    if len(shared) != len(keys):
+        shared["panels"] = panels
+    geometry = {**shared, "originMeters": [0, 0, 0], "pieceCount": len(angles), "yawAnglesDegrees": angles}
     gltf = {
         "asset": {"version": "2.0", "generator": "ComfyUI-FarScenery"},
         "scene": 0,
