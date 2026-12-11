@@ -27,6 +27,11 @@ class TestRingYaw(unittest.TestCase):
         image = np.zeros((512, 2048, 4), dtype=np.uint8)
         image[300:488, 51:1997] = (158, 108, 80, 255)
         image[487, 51:1997, 3] = 127
+        import torch
+        rgb = torch.from_numpy(image[None, ..., :3].copy()).float() / 255
+        mask = 1 - torch.from_numpy(image[None, ..., 3].copy()).float() / 255
+        fitted, fitted_mask = plugin.FarSceneryFitTexture().fit(rgb, mask, 95, 50, 488, plugin.COMFY_MASK)
+        image = plugin.read_rgba(fitted, fitted_mask, plugin.COMFY_MASK)
         exporter = plugin.FarSceneryExportRingGLB()
         angles = (0, 72, 144, 216, 288)
         sector_positions = []
