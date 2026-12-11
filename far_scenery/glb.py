@@ -129,6 +129,26 @@ def build_glb(png, radius, angle, segments, base_y, window, name, *, yaw_degrees
         "buffers": [{"byteLength": len(data)}],
         "bufferViews": views,
     }
+    if yaw_degrees is not None:
+        # The front cover is the original lossless RGBA texture, independent of yaw.
+        # thumbnail is an optional forward-compatible hint for thumbnail-aware readers.
+        gltf["asset"]["thumbnail"] = 0
+        gltf["images"][0]["name"] = name + " Front Cover"
+        # A glTF camera looks down local -Z. At the ring origin this points
+        # at the panel midpoint after applying the same yaw as the panel.
+        half_width = max(abs(x * math.cos(yaw_offset) + z * math.sin(yaw_offset))
+                         for x, _, z in positions)
+        gltf["cameras"] = [{
+            "name": "Texture Front", "type": "orthographic",
+            "orthographic": {"xmag": half_width * 1.02, "ymag": height * 0.51,
+                             "znear": radius * 0.001, "zfar": radius * 2},
+        }]
+        gltf["nodes"].append({
+            "name": "Texture Front", "camera": 0,
+            "translation": [0, base_y + height / 2, 0],
+            "rotation": [0, math.sin(-yaw_offset / 2), 0, math.cos(-yaw_offset / 2)],
+        })
+        gltf["scenes"][0]["nodes"].append(1)
     return pack_glb(gltf, data), metadata
 
 
@@ -151,7 +171,7 @@ def read_ring_glb(glb):
     if json_length % 4 or binary_length % 4 or binary_offset + 8 + binary_length != length:
         raise ValueError("GLB 数据块长度无效。")
     gltf = json.loads(glb[20:binary_offset])
-    node, = gltf["nodes"]
+    node, = (node for node in gltf["nodes"] if "mesh" in node)
     if (
         gltf["asset"]["generator"] != "ComfyUI-FarScenery"
         or node["translation"] != [0, 0, 0]
