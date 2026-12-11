@@ -193,16 +193,19 @@ class FarSceneryFitTexture:
             "foot_fade_px": ("INT", {"default": 0, "min": 0, "max": 80, "step": 1,
                                     "tooltip": "沿连续平滑的山脚曲线向上渐隐（输出贴图像素）。先试 24 px，0 保留原始遮罩。"}),
             "trim_transparent": ("BOOLEAN", {"default": False, "label_on": "裁边 · 四周留 15 px",
-                                             "label_off": "保留画布"}),
+                                             "label_off": "保留分离的像素"}),
+            "fixed_canvas": ("BOOLEAN", {"default": True, "label_on": "1024×512 居中",
+                                         "label_off": "原画布布局",
+                                         "tooltip": "开启后按主体等比居中，四边至少留 15 px。关闭时使用原山脚线、占宽和中心参数。"}),
         }}
 
     RETURN_TYPES = ("IMAGE", "MASK")
     RETURN_NAMES = ("image", "mask")
     FUNCTION = "fit"
     CATEGORY = "Far Scenery"
-    DESCRIPTION = "等比缩放透明山体，对齐山脚并输出与输入图像同宽同高的透明画布。"
+    DESCRIPTION = "默认将主体等比居中到 1024×512 透明画布，四边至少留 15 px，同步输出图像与遮罩。"
 
-    def fit(self, image, mask, width_percent, center_percent, foot_line_px, mask_mode, foot_fade_px=0, trim_transparent=False):
+    def fit(self, image, mask, width_percent, center_percent, foot_line_px, mask_mode, foot_fade_px=0, trim_transparent=False, fixed_canvas=True):
         import torch
 
         if not (1 <= width_percent <= 100 and 0 <= center_percent <= 100 and 2 <= foot_line_px <= RING_TEXTURE_SIZE[1]):
@@ -210,6 +213,18 @@ class FarSceneryFitTexture:
         if not 0 <= foot_fade_px <= 80:
             raise ValueError("山脚渐隐 foot_fade_px 的范围为 0–80 px。")
         rgba = read_rgba(image, mask, mask_mode)
+        if fixed_canvas:
+            if trim_transparent:
+                clear_isolated_alpha_specks(rgba)
+            centered = centered_panel_texture(rgba)
+            if foot_fade_px:
+                alpha = centered[..., 3].astype(np.float32) / 255.0
+                fade_foot(alpha, foot_fade_px)
+                centered[..., 3] = np.rint(alpha * 255).astype(np.uint8)
+                centered = centered_panel_texture(centered)
+            fitted = centered.astype(np.float32) / 255.0
+            return (torch.from_numpy(fitted[None, ..., :3].copy()),
+                    torch.from_numpy(1.0 - fitted[None, ..., 3]))
         bounds = visible_bounds(rgba[..., 3])
         height, width = rgba.shape[:2]
         foot_y = scaled_foot_line(foot_line_px, height)
@@ -354,20 +369,22 @@ class FarSceneryExportRingGLB(ArcExport):
             "model_shape": (["弧面模型", "平面模型（四顶点）"],),
         }}
 
-    DESCRIPTION = "单片 PNG 和 GLB 贴图统一为 1024×512，主体等比居中，四边至少留 15 px。"
+    DESCRIPTION = "可导出弧面或四顶点平面 GLB，均嵌入透明贴图并应用方位角。"
 
     def export(self, image, mask, asset_id, workbench_url="", yaw_degrees=0.0, model_shape="弧面模型"):
         import torch
 
-        rgba = centered_panel_texture(read_rgba(image, mask, COMFY_MASK))
+        rgba = read_rgba(image, mask, COMFY_MASK)
         height, width = rgba.shape[:2]
         meters_per_pixel = RING_RADIUS * math.radians(RING_ARC_DEGREES) / width
         base_y = (scaled_foot_line(RING_FOOT_LINE, height) - height) * meters_per_pixel
+        left, top, right, bottom = visible_bounds(rgba[..., 3])
+        touches_edge = left == 0 or top == 0 or right == width or bottom == height
         flat = model_shape == "平面模型（四顶点）"
         segments = 1 if flat else RING_SEGMENTS
         result = self.write_export(
             encode_png(rgba), asset_id, RING_RADIUS, RING_ARC_DEGREES, segments, base_y, None,
-            False, workbench_url, yaw_degrees=yaw_degrees, flat=flat
+            touches_edge, workbench_url, yaw_degrees=yaw_degrees, flat=flat
         )
         png_image = torch.from_numpy(rgba).unsqueeze(0).float().div_(255.0)
         result["result"] += (png_image,)
