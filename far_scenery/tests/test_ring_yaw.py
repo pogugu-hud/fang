@@ -40,15 +40,16 @@ class TestRingYaw(unittest.TestCase):
                     filename, _, report, png_image = result["result"]
                     self.assertEqual(exporter.RETURN_NAMES[-1], "png_image")
                     self.assertEqual(exporter.RETURN_TYPES[-1], "IMAGE")
-                    self.assertEqual(tuple(png_image.shape), (1, 512, 2048, 4))
+                    self.assertEqual(tuple(png_image.shape), (1, 512, 1024, 4))
                     with Image.open(Path(filename).with_suffix(".png")) as png:
                         np.testing.assert_array_equal((png_image[0].numpy() * 255).astype(np.uint8), np.asarray(png))
+                        self.assertEqual(png.getchannel("A").getbbox(), (15, 208, 1009, 304))
                     geometry = json.loads(report)["geometry"]
                     self.assertEqual(geometry["originMeters"], [0, 0, 0])
                     self.assertEqual(geometry["radiusMeters"], 500)
                     self.assertEqual(geometry["spanDegrees"], 80)
-                    self.assertEqual(geometry["textureSize"], [2048, 512])
-                    self.assertAlmostEqual(geometry["heightMeters"], 500 * math.radians(80) / 4)
+                    self.assertEqual(geometry["textureSize"], [1024, 512])
+                    self.assertAlmostEqual(geometry["heightMeters"], 500 * math.radians(80) / 2)
                     self.assertAlmostEqual(
                         geometry["baseMeters"] + geometry["heightMeters"] * 24 / 512, 0
                     )
