@@ -74,6 +74,26 @@ def clear_isolated_alpha_specks(rgba):
     rgba[~keep[labels]] = 0
 
 
+def centered_panel_texture(rgba):
+    """Fit the visible subject on the final 2:1 texture, preserving its alpha."""
+    width, height, margin = 1024, 512, 15
+    source = Image.fromarray(rgba)
+    alpha = source.getchannel("A")
+    # Use the same 5% visibility cutoff as the fit node so faint background
+    # noise cannot make the subject appear small or displace its center.
+    bounds = alpha.point([0] * 13 + [255] * 243).getbbox()
+    if bounds is None:
+        raise ValueError("贴图没有可见主体，请检查透明通道。")
+    subject = source.crop(bounds)
+    scale = min((width - margin * 2) / subject.width,
+                (height - margin * 2) / subject.height)
+    size = (max(1, round(subject.width * scale)), max(1, round(subject.height * scale)))
+    subject = subject.resize(size, Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (width, height))
+    canvas.paste(subject, ((width - subject.width) // 2, (height - subject.height) // 2))
+    return np.array(canvas)
+
+
 def encode_png(rgba):
     buffer = BytesIO()
     Image.fromarray(rgba).save(buffer, format="PNG")
@@ -334,22 +354,20 @@ class FarSceneryExportRingGLB(ArcExport):
             "model_shape": (["弧面模型", "平面模型（四顶点）"],),
         }}
 
-    DESCRIPTION = "可导出弧面或四顶点平面 GLB，均嵌入透明贴图并应用方位角。"
+    DESCRIPTION = "单片 PNG 和 GLB 贴图统一为 1024×512，主体等比居中，四边至少留 15 px。"
 
     def export(self, image, mask, asset_id, workbench_url="", yaw_degrees=0.0, model_shape="弧面模型"):
         import torch
 
-        rgba = read_rgba(image, mask, COMFY_MASK)
+        rgba = centered_panel_texture(read_rgba(image, mask, COMFY_MASK))
         height, width = rgba.shape[:2]
         meters_per_pixel = RING_RADIUS * math.radians(RING_ARC_DEGREES) / width
         base_y = (scaled_foot_line(RING_FOOT_LINE, height) - height) * meters_per_pixel
-        left, top, right, bottom = visible_bounds(rgba[..., 3])
-        touches_edge = left == 0 or top == 0 or right == width or bottom == height
         flat = model_shape == "平面模型（四顶点）"
         segments = 1 if flat else RING_SEGMENTS
         result = self.write_export(
             encode_png(rgba), asset_id, RING_RADIUS, RING_ARC_DEGREES, segments, base_y, None,
-            touches_edge, workbench_url, yaw_degrees=yaw_degrees, flat=flat
+            False, workbench_url, yaw_degrees=yaw_degrees, flat=flat
         )
         png_image = torch.from_numpy(rgba).unsqueeze(0).float().div_(255.0)
         result["result"] += (png_image,)
