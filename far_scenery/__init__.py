@@ -61,6 +61,19 @@ def visible_bounds(alpha):
     return left, top, right, bottom
 
 
+def clear_isolated_alpha_specks(rgba):
+    from scipy import ndimage
+
+    alpha = rgba[..., 3]
+    labels, count = ndimage.label(alpha > 0, structure=np.ones((3, 3), dtype=bool))
+    support = np.bincount(labels[alpha >= 13], minlength=count + 1)
+    largest = int(support.max())
+    required = min(largest, max(4, math.ceil(largest / 10000)))
+    keep = support >= required
+    keep[0] = False
+    rgba[~keep[labels]] = 0
+
+
 def encode_png(rgba):
     buffer = BytesIO()
     Image.fromarray(rgba).save(buffer, format="PNG")
@@ -180,6 +193,8 @@ class FarSceneryFitTexture:
         bounds = visible_bounds(rgba[..., 3])
         height, width = rgba.shape[:2]
         foot_y = scaled_foot_line(foot_line_px, height)
+        if trim_transparent:
+            clear_isolated_alpha_specks(rgba)
         source = Image.fromarray(rgba)
         if trim_transparent:
             bounds = source.getchannel("A").getbbox()
@@ -199,9 +214,8 @@ class FarSceneryFitTexture:
         if foot_fade_px:
             fade_foot(fitted[..., 3], foot_fade_px)
         if trim_transparent:
-            # Use the exported 8-bit alpha so even faint, representable wisps survive.
-            alpha = Image.fromarray(np.rint(fitted[..., 3] * 255).astype(np.uint8))
-            box = alpha.getbbox()
+            # Measure visible coverage after resampling and fade. Keep soft alpha inside the box.
+            box = Image.fromarray(np.rint(fitted[..., 3] * 255) >= 13).getbbox()
             if box is None:
                 raise ValueError("裁边后没有可见像素，请检查遮罩。")
             x0, y0, x1, y1 = box
