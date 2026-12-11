@@ -22,7 +22,7 @@ def texture_size(png):
     return width, height
 
 
-def build_glb(png, radius, angle, segments, base_y, window, name, *, yaw_degrees=None):
+def build_glb(png, radius, angle, segments, base_y, window, name, *, yaw_degrees=None, flat=False):
     texture_width, texture_height = texture_size(png)
     left, top, right, bottom = window or (0, 0, texture_width, texture_height)
     if not (0 <= left < right <= texture_width and 0 <= top < bottom <= texture_height):
@@ -42,9 +42,16 @@ def build_glb(png, radius, angle, segments, base_y, window, name, *, yaw_degrees
     indices = []
     for column in range(segments + 1):
         t = column / segments
-        theta = (t - 0.5) * span + yaw_offset
-        x = radius * math.sin(theta)
-        z = -radius * math.cos(theta)
+        if flat:
+            # Tangent plane through the arc midpoint, with the unrolled arc width.
+            theta = yaw_offset
+            offset = (t - 0.5) * radius * span
+            x = radius * math.sin(theta) + offset * math.cos(theta)
+            z = -radius * math.cos(theta) + offset * math.sin(theta)
+        else:
+            theta = (t - 0.5) * span + yaw_offset
+            x = radius * math.sin(theta)
+            z = -radius * math.cos(theta)
         u = (left + t * (right - left)) / texture_width
         positions.extend(((x, base_y, z), (x, base_y + height, z)))
         normals.extend(((-math.sin(theta), 0, math.cos(theta)),) * 2)
@@ -88,6 +95,8 @@ def build_glb(png, radius, angle, segments, base_y, window, name, *, yaw_degrees
         "textureSize": [texture_width, texture_height],
         "textureWindow": [left, top, right, bottom],
     }
+    if flat:
+        metadata["modelShape"] = "plane"
     node = {"name": name, "mesh": 0, "extras": metadata}
     if yaw_degrees is not None:
         origin = [0.0, 0.0, 0.0]
@@ -168,7 +177,7 @@ def merge_ring_glbs(glbs, name):
         try:
             source, binary, geometry = read_ring_glb(glb)
             settings = {key: geometry[key] for key in keys}
-            if panels and any(settings[k] != panels[0][k] for k in ("radiusMeters", "spanDegrees", "segments")):
+            if panels and any(settings[k] != panels[0][k] for k in ("radiusMeters", "spanDegrees")):
                 raise ValueError("五片须使用同一版固定模板。")
             panels.append(settings)
             yaw = geometry["yawDegrees"]
