@@ -126,7 +126,7 @@ class TestFineMatte(unittest.TestCase):
         self.assertTrue(bool((mask == 0).any() and (mask == 1).any() and ((mask > 0) & (mask < 1)).any()))
         self.assertEqual(preview.shape[-1], 3)
         self.assertIs(matting.get_models(cached), matting.get_models(cached))
-        fitted, fitted_mask = plugin.FarSceneryFitTexture().fit(image, mask, 95, 50, 488, plugin.COMFY_MASK, 0)
+        fitted, fitted_mask = plugin.FarSceneryFitTexture().fit(image, mask, 95, 50, 488, plugin.COMFY_MASK, 0, fixed_canvas=False)
         rgba = plugin.read_rgba(fitted, fitted_mask, plugin.COMFY_MASK)
         self.assertEqual(rgba.shape, (512, 2048, 4))
 
