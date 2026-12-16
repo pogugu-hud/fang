@@ -1,7 +1,9 @@
-"""Extend a 2:1 image to a square by continuing its last row downward."""
+"""Fit the sky to 2048 px wide and extend its bottom edge to a square."""
 
 
 class SkyExtendBottomColorSquare:
+    OUTPUT_SIZE = 2048
+
     @classmethod
     def INPUT_TYPES(cls):
         return {
@@ -15,7 +17,7 @@ class SkyExtendBottomColorSquare:
                         "max": 64.0,
                         "step": 0.5,
                         "round": 0.1,
-                        "tooltip": "只模糊新增下半幅的横向延伸线；0为不模糊。",
+                        "tooltip": "只对新增区域做横向模糊，设为 0 可关闭。",
                     },
                 ),
                 "blend_height": (
@@ -36,8 +38,8 @@ class SkyExtendBottomColorSquare:
     FUNCTION = "extend"
     CATEGORY = "Sky Tools"
     DESCRIPTION = (
-        "保持2:1原图不变并放在正方形画布上半幅，"
-        "保留最底一行的横向颜色变化并向下延伸，只对新增区域做横向轻度模糊。"
+        "横图或方图输出 2048×2048。输入宽 2048 时保留原图全部像素，"
+        "其他宽度先等比缩放至 2048，再延伸底色补齐高度。仅模糊新增区域。"
     )
 
     def extend(self, image, blur_radius=6.0, blend_height=64):
@@ -50,18 +52,31 @@ class SkyExtendBottomColorSquare:
             raise ValueError("Expected nonempty IMAGE [batch, height, width, channels].")
 
         batch, height, width, channels = image.shape
-        if width != height * 2:
+        if height > width:
             raise ValueError(
-                f"Input must be exactly 2:1, but received {width}x{height}."
+                f"Expected a landscape or square sky, received {width}x{height}."
             )
 
         blur_radius = float(blur_radius)
         if not 0.0 <= blur_radius <= 64.0:
             raise ValueError("blur_radius must be between 0 and 64.")
 
-        # Preserve every pixel across the last row. The original image tensor is
-        # never filtered or resampled; all processing below applies only to the
-        # newly created lower half.
+        # Preserve 2048-wide inputs exactly, including the full 1152-row sky.
+        # Other widths need one proportional resize for the fixed white-pad node.
+        if width != self.OUTPUT_SIZE:
+            height = max(1, round(height * self.OUTPUT_SIZE / width))
+            width = self.OUTPUT_SIZE
+            source = image.movedim(-1, 1)
+            if source.dtype in (torch.float16, torch.bfloat16):
+                source = source.float()
+            image = functional.interpolate(
+                source, size=(height, width), mode="bilinear",
+                align_corners=False, antialias=True,
+            ).movedim(1, -1).to(dtype=image.dtype)
+
+        if height == width:
+            return (image,)
+
         edge_row = image[:, -1:, :, :]
         added_height = width - height
 
