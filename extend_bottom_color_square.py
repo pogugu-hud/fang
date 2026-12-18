@@ -3,6 +3,7 @@
 
 class SkyExtendBottomColorSquare:
     OUTPUT_SIZE = 2048
+    DEFAULT_SKIP_BOTTOM_PIXELS = 8
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -30,6 +31,18 @@ class SkyExtendBottomColorSquare:
                         "tooltip": "从连接处向下逐渐增强模糊的过渡高度，单位为像素。",
                     },
                 ),
+            },
+            "optional": {
+                "skip_bottom_pixels": (
+                    "INT",
+                    {
+                        "default": cls.DEFAULT_SKIP_BOTTOM_PIXELS,
+                        "min": 0,
+                        "max": 8192,
+                        "step": 1,
+                        "tooltip": "跳过横图底部的指定行数，从剩余的末行向下延伸。设为 0 保留全部原图。",
+                    },
+                ),
             }
         }
 
@@ -38,11 +51,17 @@ class SkyExtendBottomColorSquare:
     FUNCTION = "extend"
     CATEGORY = "Sky Tools"
     DESCRIPTION = (
-        "横图或方图输出 2048×2048。输入宽 2048 时保留原图全部像素，"
-        "其他宽度先等比缩放至 2048，再延伸底色补齐高度。仅模糊新增区域。"
+        "横图先跳过指定的底部像素行，再等比适配到宽 2048，延伸底色补齐高度。"
+        "仅模糊新增区域。方图不跳行。输出 2048×2048。"
     )
 
-    def extend(self, image, blur_radius=6.0, blend_height=64):
+    def extend(
+        self,
+        image,
+        blur_radius=6.0,
+        blend_height=64,
+        skip_bottom_pixels=DEFAULT_SKIP_BOTTOM_PIXELS,
+    ):
         import torch
         import torch.nn.functional as functional
 
@@ -61,8 +80,15 @@ class SkyExtendBottomColorSquare:
         if not 0.0 <= blur_radius <= 64.0:
             raise ValueError("blur_radius must be between 0 and 64.")
 
-        # Preserve 2048-wide inputs exactly, including the full 1152-row sky.
-        # Other widths need one proportional resize for the fixed white-pad node.
+        # Discard the border before resizing so it cannot bleed into the new edge.
+        # Square images need no extension. Always keep at least one source row.
+        skip_bottom_pixels = int(skip_bottom_pixels)
+        if skip_bottom_pixels < 0:
+            raise ValueError("skip_bottom_pixels must be nonnegative.")
+        if height < width and skip_bottom_pixels:
+            height = max(1, height - skip_bottom_pixels)
+            image = image[:, :height]
+
         if width != self.OUTPUT_SIZE:
             height = max(1, round(height * self.OUTPUT_SIZE / width))
             width = self.OUTPUT_SIZE
